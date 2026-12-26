@@ -1,0 +1,54 @@
+[
+    {
+        "DisplayName": "Language",
+        "Category": "ultimateXnova:rocket_launch",
+        "Subcategory": "Game:public:1",
+        "Description": "Language of the first universe",
+        "Keywords": "language",
+        "FieldName": "GameLanguage",
+        "InputType": "enum",
+        "ParamFieldName": "GameLanguage",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "en",
+        "EnumValues": {
+            "en": "English",
+            "de": "Deutsch",
+            "ar": "العربية",
+            "bar": "Boarisch",
+            "es": "Español",
+            "fr": "Français",
+            "it": "Italiano",
+            "pl": "Polski",
+            "pt": "Português",
+            "ru": "Русский",
+            "tr": "Türkçe",
+            "zh": "中文"
+        }
+    },
+    {
+        "DisplayName": "Time zone",
+        "Category": "ultimateXnova:rocket_launch",
+        "Subcategory": "Game:public:1",
+        "Description": "Time zone of the server, for example Europe/Berlin",
+        "Keywords": "time zone",
+        "FieldName": "TimeZone",
+        "InputType": "text",
+        "ParamFieldName": "TimeZone",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "UTC",
+        "EnumValues": {}
+    },
+    {
+        "DisplayName": "Version",
+        "Category": "Updates",
+        "Subcategory": "Server Updates:build:-1",
+        "Description": "Release of the game: latest or a number such as 2.0.4. Press Update afterwards, all data stays.",
+        "Keywords": "version",
+        "FieldName": "GameVersion",
+        "InputType": "text",
+        "ParamFieldName": "GameVersion",
+        "IncludeInCommandLine": false,
+        "DefaultValue": "latest",
+        "EnumValues": {}
+    }
+]
