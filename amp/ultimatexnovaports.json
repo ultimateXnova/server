@@ -1,0 +1,9 @@
+[
+    {
+        "Protocol": "TCP",
+        "Port": 8080,
+        "Name": "Web Port",
+        "Description": "Address of the game in the browser",
+        "Ref": "ServerPort"
+    }
+]

@@ -1,0 +1,274 @@
+#!/bin/bash
+# Starts database, web server and the regular jobs of ultimateXnova and stops all of them together.
+#   uxn-start [--port 8080] [--ip 0.0.0.0] [--data folder]
+# Everything that has to survive lies in the data folder: game/, database/, config/, logs/
+set -uo pipefail
+
+data=${UXN_DATA:-$PWD}
+port=${SERVER_PORT:-${PORT:-8080}}
+ip=0.0.0.0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --port) port=$2; shift 2 ;;
+        --ip) ip=$2; shift 2 ;;
+        --data) data=$2; shift 2 ;;
+        *) echo "unknown option $1"; exit 2 ;;
+    esac
+done
+say() { echo "[ultimateXnova] $*"; }
+fail() { say "ERROR: $*"; stop_all 1; }
+[[ $port =~ ^[0-9]+$ ]] || { say "ERROR: '$port' is not a port"; exit 2; }
+# a server bound to one address does not answer on 127.0.0.1
+local=127.0.0.1
+[ "$ip" = 0.0.0.0 ] || local=$ip
+mkdir -p "$data" && data=$(cd "$data" && pwd) || exit 1
+
+# database and web server do not run as root
+if [ "$(id -u)" = 0 ]; then
+    user=container
+    id "$user" >/dev/null 2>&1 || user=nobody
+    [ "$(stat -c %U "$data")" = "$user" ] && [ ! -e "$data/game" -o "$(stat -c %U "$data/game" 2>/dev/null)" = "$user" ] || chown -R "$user": "$data"
+    exec setpriv --reuid="$user" --regid="$(id -g "$user")" --clear-groups env HOME="$data" "$0" --port "$port" --ip "$ip" --data "$data"
+fi
+
+game=$data/game
+conf=$data/config
+logs=$data/logs
+rm -rf /tmp/uxn.* 2>/dev/null
+run=$(mktemp -d /tmp/uxn.XXXXXX) || exit 1
+socket=$run/db.sock
+db_pid= web_pid= cron_pid= in_pid= stopping=
+
+stop_all() {
+    [ -n "$stopping" ] && return
+    stopping=1
+    trap '' INT TERM
+    say "Stopping"
+    [ -n "$cron_pid$in_pid" ] && kill $cron_pid $in_pid 2>/dev/null
+    if [ -n "$web_pid" ]; then kill -TERM "$web_pid" 2>/dev/null; wait "$web_pid" 2>/dev/null; fi
+    # the database writes its last changes before it ends
+    if [ -n "$db_pid" ]; then kill -TERM "$db_pid" 2>/dev/null; wait "$db_pid" 2>/dev/null; fi
+    rm -rf "$run"
+    say "Stopped"
+    exit "${1:-0}"
+}
+trap 'stop_all 0' INT TERM
+
+umask 027
+mkdir -p "$conf" "$logs" || { say "ERROR: $data is not writable"; exit 1; }
+random() { head -c 64 /dev/urandom | sha256sum | head -c "$1"; }
+
+# ---- game files
+if [ ! -f "$game/install/VERSION" ] || [ -e "$data/.unfinished" ]; then
+    uxn-install "$data" & wait $! || fail "The game could not be installed"
+fi
+say "Version $(cat "$game/install/VERSION")"
+
+# ---- PHP: the same settings for web server and command line
+[ -n "${GAME_TIMEZONE:-}" ] && [ -f "/usr/share/zoneinfo/$GAME_TIMEZONE" ] && export TZ=$GAME_TIMEZONE
+mkdir "$run/php"
+# panels give /tmp little room, so uploads and sorting go to the data folder
+tmp=$data/tmp
+rm -rf "$tmp"; mkdir -p "$tmp" || fail "$data is not writable"
+cat > "$run/php/uxn.ini" <<INI
+date.timezone = "${TZ:-UTC}"
+memory_limit = 256M
+upload_max_filesize = 64M
+post_max_size = 64M
+max_execution_time = 60
+expose_php = Off
+display_errors = Off
+opcache.memory_consumption = 96
+pdo_mysql.default_socket = "$socket"
+mysqli.default_socket = "$socket"
+session.save_path = "$tmp"
+sys_temp_dir = "$tmp"
+upload_tmp_dir = "$tmp"
+INI
+export PHP_INI_SCAN_DIR=":$run/php"
+
+# ---- database: the built-in one, unless another host is given
+memory=${SERVER_MEMORY:-0}
+[[ $memory =~ ^[0-9]+$ ]] || memory=0
+if [ "$memory" -lt 256 ]; then
+    limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+    [[ $limit =~ ^[0-9]+$ ]] && memory=$((limit / 1048576)) || memory=2048
+fi
+
+if [ -z "${DB_HOST:-}" ]; then
+    # passwords are made once and stay on this server
+    if [ ! -s "$conf/database.env" ]; then
+        (umask 077; printf 'DB_NAME=ultimatexnova\nDB_USER=ultimatexnova\nDB_PASSWORD=%s\nDB_ROOT_PASSWORD=%s\n' "$(random 32)" "$(random 32)" > "$conf/database.env")
+    fi
+    . "$conf/database.env"
+    if [ ! -d "$data/database/mysql" ]; then
+        say "Creating the database"
+        rm -rf "$data/database.new"
+        mariadb-install-db --no-defaults --datadir="$data/database.new" --auth-root-authentication-method=normal --skip-test-db \
+            > "$logs/database-setup.log" 2>&1 & wait $! || fail "The database could not be created, see logs/database-setup.log"
+        mv "$data/database.new" "$data/database" || fail "The database folder could not be created"
+    fi
+    (umask 077; cat > "$run/access.sql" <<SQL
+CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASSWORD';
+ALTER USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASSWORD';
+GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'localhost';
+ALTER USER 'root'@'localhost' IDENTIFIED BY '$DB_ROOT_PASSWORD';
+SQL
+    printf '[client]\nuser=root\npassword=%s\nsocket=%s\n' "$DB_ROOT_PASSWORD" "$socket" > "$run/root.cnf")
+
+    pool=$((memory / 6)); [ "$pool" -lt 64 ] && pool=64; [ "$pool" -gt 1024 ] && pool=1024
+    # no network port: only programs in this container reach the database
+    mariadbd --no-defaults --datadir="$data/database" --socket="$socket" --pid-file="$run/db.pid" --skip-networking --skip-name-resolve \
+        --tmpdir="$tmp" --innodb-buffer-pool-size="${pool}M" --innodb-flush-method=fsync --performance-schema=OFF --max-connections=120 \
+        --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-error="$logs/database.log" --init-file="$run/access.sql" &
+    db_pid=$!
+    say "Starting the database"
+    for ((i = 0; i < 120; i++)); do
+        mariadb --defaults-extra-file="$run/root.cnf" -e 'SELECT 1' >/dev/null 2>&1 && break
+        kill -0 "$db_pid" 2>/dev/null || { db_pid=; fail "The database does not start, see logs/database.log"; }
+        sleep 1 & wait $!
+    done
+    [ "$i" -lt 120 ] || fail "The database does not answer, see logs/database.log"
+    rm -f "$run/access.sql"
+    # a newer image can bring a newer database
+    engine=$(mariadbd --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+    if [ "$(cat "$conf/database.version" 2>/dev/null)" != "$engine" ]; then
+        mariadb-upgrade --defaults-extra-file="$run/root.cnf" >> "$logs/database-setup.log" 2>&1 && echo "$engine" > "$conf/database.version"
+    fi
+    export UXN_DB_SOCKET=$socket DB_HOST=localhost DB_PORT=3306 DB_NAME DB_USER DB_PASSWORD
+    unset DB_ROOT_PASSWORD
+else
+    say "Using the database on $DB_HOST"
+fi
+export DB_PREFIX=${DB_PREFIX:-uxn_} DB_PORT=${DB_PORT:-3306}
+
+# ---- configuration and tables, with the code of the setup itself
+(cd "$game" && exec php /usr/local/share/uxn/uxn-setup.php) & wait $!
+setup=$?
+unset DB_PASSWORD
+setup_key=$(random 24)
+
+# ---- web server
+workers=$(((memory - memory / 6 - 200) / 40)); [ "$workers" -lt 5 ] && workers=5; [ "$workers" -gt 60 ] && workers=60
+module=$(ls /usr/lib/apache2/modules/libphp*.so | head -n 1)
+{
+    echo 'ServerRoot "/usr/lib/apache2"'
+    for m in mpm_prefork authn_core authz_core dir mime setenvif env headers rewrite deflate filter expires alias authz_host access_compat autoindex; do
+        echo "LoadModule ${m}_module modules/mod_$m.so"
+    done
+    cat <<CONF
+LoadModule php_module $module
+Listen $ip:$port
+ServerName localhost
+ServerTokens Prod
+ServerSignature Off
+TraceEnable Off
+PidFile "$run/web.pid"
+DefaultRuntimeDir "$run"
+ErrorLog "$logs/web.log"
+LogLevel error
+Timeout 120
+KeepAliveTimeout 3
+StartServers 2
+MinSpareServers 2
+MaxSpareServers 5
+MaxRequestWorkers $workers
+MaxConnectionsPerChild 1000
+TypesConfig /etc/mime.types
+AddType font/woff2 .woff2
+AddType image/avif .avif
+AddType text/javascript .mjs
+AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json image/svg+xml
+DirectoryIndex index.php index.html
+DocumentRoot "$game"
+# behind a proxy with a certificate
+SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+<Directory "/">
+    AllowOverride None
+    Require all denied
+</Directory>
+<Directory "$game">
+    Options FollowSymLinks
+    AllowOverride All
+    Require all granted
+</Directory>
+<FilesMatch "\.php$">
+    SetHandler application/x-httpd-php
+</FilesMatch>
+CONF
+    # Until there is an administrator only the link from the console opens the setup. Otherwise the first stranger or
+    # search robot would get it. An update asks for the administrator itself.
+    case $setup in
+    0) ;;
+    11) cat <<CONF
+<VirtualHost *:$port>
+    RewriteEngine On
+    RewriteCond "$game/includes/ENABLE_INSTALL_TOOL" -f
+    RewriteRule ^/(index\.php)?$ /install/index.php?page=upgrade [R=302,L]
+</VirtualHost>
+CONF
+        ;;
+    *) cat <<CONF
+<VirtualHost *:$port>
+    ErrorDocument 403 "<!doctype html><meta name=viewport content='width=device-width'><title>ultimateXnova</title><body style='background:#0b0f16;color:#dfe6ee;font:18px sans-serif;text-align:center;padding:20vh 1em'>The setup link is in the console of the server."
+    RewriteEngine On
+    RewriteCond "$game/includes/FIRST_INSTALL" !-f
+    RewriteCond "$game/includes/ENABLE_INSTALL_TOOL" !-f
+    RewriteRule ^ - [L]
+    RewriteCond %{QUERY_STRING} ^key=$setup_key$
+    RewriteRule ^/install/(index\.php)?$ /install/index.php? [E=UXN_LINK:1,R=302,L]
+    Header always set Set-Cookie "uxn_key=$setup_key; Path=/; HttpOnly; SameSite=Lax" env=UXN_LINK
+    RewriteCond %{HTTP_COOKIE} !uxn_key=$setup_key
+    RewriteRule ^/(index\.php|install/.*)?$ - [R=403,L]
+    RewriteRule ^/(index\.php)?$ /install/index.php [R=302,L]
+</VirtualHost>
+CONF
+        ;;
+    esac
+} > "$run/web.conf"
+apache2 -f "$run/web.conf" -DFOREGROUND &
+web_pid=$!
+for ((i = 0; i < 30; i++)); do
+    (exec 3<>"/dev/tcp/$local/$port") 2>/dev/null && break
+    kill -0 "$web_pid" 2>/dev/null || { web_pid=; fail "The web server does not start. Is port $port free?"; }
+    sleep 1 & wait $!
+done
+
+# ---- regular jobs of the game every five minutes, without an entry in the crontab
+(
+    trap - INT TERM
+    while sleep 300; do
+        key=$(grep -oP "define\('CRON_KEY', '\K[^']+" "$game/includes/config.php" 2>/dev/null)
+        [ -n "$key" ] && printf 'url = "http://%s:%s/cronjob.php?key=%s"\n' "$local" "$port" "$key" | curl -s -o /dev/null --max-time 280 --config -
+    done
+) &
+cron_pid=$!
+
+# ---- the word "stop" in the console ends the server
+exec 4<&0
+(
+    trap - INT TERM
+    while read -r line <&4; do
+        case ${line,,} in stop | quit | exit) kill -TERM $$; exit ;; esac
+    done
+) &
+in_pid=$!
+
+address=${SERVER_IP:-$ip}
+[ "$address" = 0.0.0.0 ] && address=your-server
+case $setup in
+    10) say "The database is already set up. Create your administrator here:"
+        say "http://$address:$port/install/?key=$setup_key" ;;
+    11) say "Open http://$address:$port/install/index.php?page=upgrade and sign in as administrator to update the database." ;;
+    0) ;;
+    *) say "Finish the setup here, the access data is in config/database.env:"
+       say "http://$address:$port/install/?key=$setup_key" ;;
+esac
+say "ultimateXnova is ready on port $port"
+
+while :; do
+    wait -n $db_pid $web_pid
+    [ -n "$db_pid" ] && ! kill -0 "$db_pid" 2>/dev/null && { db_pid=; say "ERROR: The database has ended, see logs/database.log"; stop_all 1; }
+    kill -0 "$web_pid" 2>/dev/null || { web_pid=; say "ERROR: The web server has ended"; stop_all 1; }
+done

@@ -1,0 +1,48 @@
+#!/bin/bash
+# Downloads a release of ultimateXnova into <folder>/game. An existing game is updated: configuration, database and own files stay.
+#   uxn-install [folder] [version]      version: latest or a number such as 2.0.4
+set -euo pipefail
+
+data=${1:-$PWD}
+wanted=${2:-${GAME_VERSION:-latest}}
+repo=https://github.com/ultimateXnova/ultimateXnova
+game=$data/game
+say() { echo "[ultimateXnova] $*"; }
+fail() { say "ERROR: $*"; exit 1; }
+
+wanted=${wanted#v}
+if [ -z "$wanted" ] || [ "$wanted" = latest ]; then
+    # the address of the newest release ends with its version
+    wanted=$(curl -fsSLI --retry 3 --max-time 60 -o /dev/null -w '%{url_effective}' "$repo/releases/latest") || fail "GitHub cannot be reached"
+    wanted=${wanted##*/v}
+fi
+[[ $wanted =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || fail "'$wanted' is not a version number"
+
+there=$(cat "$game/install/VERSION" 2>/dev/null || true)
+if [ "$there" = "$wanted" ] && [ ! -e "$data/.unfinished" ]; then
+    say "Version $wanted is already there"
+    exit 0
+fi
+
+mkdir -p "$data"
+work=$data/.download
+rm -rf "$work"
+mkdir "$work"
+trap 'rm -rf "$work"' EXIT
+say "Downloading version $wanted"
+curl -fSL --no-progress-meter --retry 3 -o "$work/game.zip" "$repo/releases/download/v$wanted/ultimateXnova-$wanted.zip" || fail "Version $wanted cannot be downloaded"
+say "Unpacking"
+unzip -q "$work/game.zip" -d "$work/files" || fail "The download is damaged"
+source=$(find "$work/files" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+[ -f "$source/install/index.php" ] || fail "The download contains no game"
+
+# opens the setup and belongs to new installations only
+[ -f "$game/includes/config.php" ] && rm -f "$source/includes/FIRST_INSTALL"
+touch "$data/.unfinished"
+mkdir -p "$game"
+cp -a "$source/." "$game/"
+# pages compiled by the old version
+mkdir -p "$game/cache/templates" "$game/cache/sessions"
+find "$game/cache/templates" -mindepth 1 ! -name '.*' ! -name 'index.html' -delete
+rm -f "$data/.unfinished"
+say "Version $wanted is installed${there:+ (before: $there)}"

@@ -1,0 +1,66 @@
+meta:
+  version: PLCN_v3
+  update_url: 'https://raw.githubusercontent.com/ultimateXnova/server/main/pelican/egg-ultimatexnova.yaml'
+exported_at: '2026-12-26T00:00:00+00:00'
+name: 'ultimateXnova'
+author: 'noreply@ultimatexnova.de'
+uuid: 556247a5-b06b-5461-a1d7-93dc489eed31
+description: 'Space strategy game for the browser. Web server, PHP and MariaDB run in one container. The database is created and entered in the configuration by itself, only the administrator is left to create in the browser.'
+tags: {  }
+features: {  }
+docker_images:
+  ultimateXnova: 'ghcr.io/ultimatexnova/server:latest'
+file_denylist: {  }
+startup_commands:
+  Default: uxn-start
+config:
+  files: {  }
+  startup:
+    done: 'ultimateXnova is ready'
+  logs: {  }
+  stop: ^C
+scripts:
+  installation:
+    script: |
+      #!/bin/bash
+      set -e
+      uxn-install /mnt/server "${GAME_VERSION:-latest}"
+    container: 'ghcr.io/ultimatexnova/server:latest'
+    entrypoint: bash
+variables:
+  -
+    sort: 1
+    name: 'Version'
+    description: 'Release of the game: latest or a number such as 2.0.4. Reinstall the server to update, all data stays.'
+    env_variable: GAME_VERSION
+    default_value: 'latest'
+    user_viewable: true
+    user_editable: true
+    rules:
+      - 'required'
+      - 'string'
+      - 'max:20'
+  -
+    sort: 2
+    name: 'Language'
+    description: 'Language of the first universe: en, de, ar, bar, es, fr, it, pl, pt, ru, tr, zh'
+    env_variable: GAME_LANGUAGE
+    default_value: 'en'
+    user_viewable: true
+    user_editable: true
+    rules:
+      - 'required'
+      - 'string'
+      - 'in:en,de,ar,bar,es,fr,it,pl,pt,ru,tr,zh'
+  -
+    sort: 3
+    name: 'Time zone'
+    description: 'Time zone of the server, for example Europe/Berlin'
+    env_variable: GAME_TIMEZONE
+    default_value: 'UTC'
+    user_viewable: true
+    user_editable: true
+    rules:
+      - 'required'
+      - 'string'
+      - 'max:64'

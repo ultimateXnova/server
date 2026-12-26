@@ -1,0 +1,10 @@
+#!/bin/bash
+# Entry point: a given command first (installation scripts, GameAP), then the start command of Pelican and Pterodactyl, then the game.
+if [ $# -gt 0 ]; then
+    exec "$@"
+fi
+if [ -n "${STARTUP:-}" ]; then
+    command=$(printf '%s' "$STARTUP" | sed -e 's/{{/${/g' -e 's/}}/}/g')
+    eval "exec $command"
+fi
+exec uxn-start

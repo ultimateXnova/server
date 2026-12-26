@@ -1,0 +1,15 @@
+# docker compose up -d, then docker compose logs shows the link for the setup
+services:
+  ultimatexnova:
+    image: ghcr.io/ultimatexnova/server:latest
+    restart: unless-stopped
+    stop_grace_period: 1m
+    ports:
+      - "8080:8080"
+    environment:
+      GAME_LANGUAGE: en
+      GAME_TIMEZONE: UTC
+    volumes:
+      - ultimatexnova:/home/container
+volumes:
+  ultimatexnova:

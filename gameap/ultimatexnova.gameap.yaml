@@ -1,0 +1,57 @@
+schema_version: "1.0"
+game:
+  code: "ultimatexnova"
+  name: "ultimateXnova"
+  engine: "ultimatexnova"
+mods:
+  - name: "Default"
+    start_cmd_linux: "uxn-start --port {port}"
+    vars:
+      - var: "GAME_VERSION"
+        default: "latest"
+        info: "Version"
+        description: 'Release of the game: latest or a number such as 2.0.4. Reinstall the server to update, all data stays.'
+      - var: "GAME_LANGUAGE"
+        default: "en"
+        info: "Language"
+        description: 'Language of the first universe: en, de, ar, bar, es, fr, it, pl, pt, ru, tr, zh'
+        type: "select"
+        options:
+          - value: "en"
+            label: "English"
+          - value: "de"
+            label: "Deutsch"
+          - value: "ar"
+            label: "العربية"
+          - value: "bar"
+            label: "Boarisch"
+          - value: "es"
+            label: "Español"
+          - value: "fr"
+            label: "Français"
+          - value: "it"
+            label: "Italiano"
+          - value: "pl"
+            label: "Polski"
+          - value: "pt"
+            label: "Português"
+          - value: "ru"
+            label: "Русский"
+          - value: "tr"
+            label: "Türkçe"
+          - value: "zh"
+            label: "中文"
+      - var: "GAME_TIMEZONE"
+        default: "UTC"
+        info: "Time zone"
+        description: 'Time zone of the server, for example Europe/Berlin'
+    metadata:
+      docker_image: "ghcr.io/ultimatexnova/server:latest"
+      docker_workdir: "/home/container"
+      docker_startup_done: "ultimateXnova is ready"
+      docker_installation_image: "ghcr.io/ultimatexnova/server:latest"
+      docker_installation_entrypoint: "bash"
+      docker_installation_script: |
+        #!/bin/bash
+        set -e
+        uxn-install /mnt/server "${GAME_VERSION:-latest}"

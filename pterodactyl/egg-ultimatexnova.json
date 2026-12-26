@@ -1,0 +1,62 @@
+{
+    "_comment": "Written by build.py",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-26T00:00:00+00:00",
+    "name": "ultimateXnova",
+    "author": "noreply@ultimatexnova.de",
+    "description": "Space strategy game for the browser. Web server, PHP and MariaDB run in one container. The database is created and entered in the configuration by itself, only the administrator is left to create in the browser.",
+    "features": null,
+    "docker_images": {
+        "ultimateXnova": "ghcr.io/ultimatexnova/server:latest"
+    },
+    "file_denylist": [],
+    "startup": "uxn-start",
+    "config": {
+        "files": "{}",
+        "startup": "{\"done\": \"ultimateXnova is ready\"}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\nset -e\nuxn-install /mnt/server \"${GAME_VERSION:-latest}\"\n",
+            "container": "ghcr.io/ultimatexnova/server:latest",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Version",
+            "description": "Release of the game: latest or a number such as 2.0.4. Reinstall the server to update, all data stays.",
+            "env_variable": "GAME_VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:20",
+            "field_type": "text"
+        },
+        {
+            "name": "Language",
+            "description": "Language of the first universe: en, de, ar, bar, es, fr, it, pl, pt, ru, tr, zh",
+            "env_variable": "GAME_LANGUAGE",
+            "default_value": "en",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:en,de,ar,bar,es,fr,it,pl,pt,ru,tr,zh",
+            "field_type": "text"
+        },
+        {
+            "name": "Time zone",
+            "description": "Time zone of the server, for example Europe/Berlin",
+            "env_variable": "GAME_TIMEZONE",
+            "default_value": "UTC",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        }
+    ]
+}

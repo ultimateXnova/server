@@ -1,0 +1,16 @@
+[
+    {
+        "UpdateStageName": "Create folder",
+        "UpdateSourcePlatform": "Linux",
+        "UpdateSource": "CreateDirectory",
+        "UpdateSourceArgs": "{{$FullBaseDir}}"
+    },
+    {
+        "UpdateStageName": "Download the game",
+        "UpdateSourcePlatform": "Linux",
+        "UpdateSource": "Executable",
+        "UpdateSourceData": "/bin/bash",
+        "UpdateSourceArgs": "/usr/local/bin/uxn-install \"{{$FullBaseDir}}\" \"{{GameVersion}}\"",
+        "SkipOnFailure": false
+    }
+]

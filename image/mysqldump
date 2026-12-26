@@ -1,0 +1,8 @@
+#!/bin/bash
+# The backup of the game calls mysqldump with host and port, the built-in database only listens on a socket
+args=("$@")
+if [ -S "${UXN_DB_SOCKET:-}" ]; then
+    args=(--socket="$UXN_DB_SOCKET" --skip-ssl)
+    for arg; do case $arg in --host=* | --port=*) ;; *) args+=("$arg") ;; esac; done
+fi
+exec /usr/bin/mariadb-dump "${args[@]}"
